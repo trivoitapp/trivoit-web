@@ -126,11 +126,96 @@
             var reason = event.reason;
             show("Trivoit' n'a pas pu démarrer : " + ((reason && (reason.message || reason.toString())) || "erreur inconnue"));
         });
-        setTimeout(function () {
+
+        // Téléchargement des .wasm (le dessin, puis l'appli : près de 16 Mo) suivi par-dessus fetch. Sur un
+        // réseau lent, il peut durer plus d'une minute : ce n'est pas une panne. « Chargement… » affiche alors
+        // les mégaoctets reçus (le pourcentage serait faux : le serveur peut envoyer les fichiers compressés).
+        var pending = 0;
+        var received = 0;
+        var finished = 0;
+        var lastActivity = Date.now();
+        function status(message) {
+            var box = document.getElementById("chargement");
+            if (started || !box || box.className === "erreur") return;
+            box.textContent = message;
+        }
+        function progress() {
+            lastActivity = Date.now();
+            status("Chargement… " + (received / 1048576).toFixed(1).replace(".", ",") + " Mo");
+        }
+        var originalFetch = window.fetch;
+        if (typeof originalFetch === "function" && typeof ReadableStream === "function") {
+            window.fetch = function (input) {
+                var promise = originalFetch.apply(this, arguments);
+                var url = typeof input === "string" ? input : (input && input.url) || String(input);
+                if (started || !/\.wasm(\?|#|$)/.test(url)) return promise;
+                var done = false;
+                function end() {
+                    if (done) return;
+                    done = true;
+                    pending--;
+                    finished++;
+                    lastActivity = Date.now();
+                }
+                pending++;
+                lastActivity = Date.now();
+                return promise.then(function (response) {
+                    if (!response.ok || !response.body) {
+                        end();
+                        return response;
+                    }
+                    var reader = response.body.getReader();
+                    var body = new ReadableStream({
+                        pull: function (controller) {
+                            return reader.read().then(function (chunk) {
+                                if (chunk.done) {
+                                    end();
+                                    controller.close();
+                                    return;
+                                }
+                                received += chunk.value.byteLength;
+                                progress();
+                                controller.enqueue(chunk.value);
+                            }, function (error) {
+                                end();
+                                controller.error(error);
+                            });
+                        },
+                        cancel: function (reason) {
+                            end();
+                            return reader.cancel(reason);
+                        }
+                    });
+                    // Mêmes en-têtes (application/wasm) : WebAssembly.instantiateStreaming l'accepte.
+                    return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+                }, function (error) {
+                    end();
+                    throw error;
+                });
+            };
+        }
+
+        // Toutes les secondes, jusqu'au démarrage : un message seulement quand rien ne bouge.
+        var watch = setInterval(function () {
+            if (started) {
+                clearInterval(watch);
+                return;
+            }
             // Un message déjà affiché (navigateur trop ancien, erreur) reste.
-            if (document.querySelector("#chargement.erreur")) return;
-            show("Trivoit' ne démarre pas. Fermez l'appli (ou l'onglet) complètement et rouvrez-la ; si cela recommence, envoyez une capture de cet écran.");
-        }, 30000);
+            if (document.querySelector("#chargement.erreur")) {
+                clearInterval(watch);
+                return;
+            }
+            var quiet = Date.now() - lastActivity;
+            if (pending > 0) {
+                // Téléchargement en cours mais bloqué : la connexion, pas l'appli. Il reprend tout seul.
+                if (quiet > 20000) status("Chargement… le réseau ne répond plus. Vérifiez la connexion, ou patientez.");
+            } else if (finished > 0 ? quiet > 30000 : quiet > 60000) {
+                // Fichiers reçus (ou jamais demandés) et l'appli ne démarre toujours pas : là, c'est une panne.
+                clearInterval(watch);
+                show("Trivoit' ne démarre pas. Fermez l'appli (ou l'onglet) complètement et rouvrez-la ; si cela recommence, envoyez une capture de cet écran.");
+            }
+        }, 1000);
     })();
 
     // Kotlin/Wasm demande un navigateur récent (WasmGC) : sinon, un message clair plutôt qu'une page vide.
