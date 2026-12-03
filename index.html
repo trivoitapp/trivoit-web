@@ -46,6 +46,18 @@
             padding: 24px;
             font-size: 18px;
         }
+        #chargement.erreur {
+            z-index: 2147483646;
+            background: inherit;
+            flex-direction: column;
+            gap: 16px;
+            font-size: 16px;
+            overflow-wrap: anywhere;
+        }
+        #chargement.erreur small {
+            font-size: 12px;
+            opacity: .7;
+        }
         #nouvelle-version {
             position: fixed;
             left: 50%;
@@ -79,6 +91,48 @@
 <div id="app"></div>
 <script src="config.js"></script>
 <script>
+    // Tant que l'appli n'a pas démarré, une erreur s'affiche à l'écran (avec le modèle et la version du
+    // téléphone) plutôt qu'une page vide : une capture d'écran suffit pour comprendre ce qui bloque.
+    (function () {
+        var started = false;
+        function show(message) {
+            if (started) return;
+            var box = document.getElementById("chargement");
+            if (!box) {
+                box = document.createElement("div");
+                box.id = "chargement";
+                document.body.appendChild(box);
+            }
+            box.className = "erreur";
+            box.textContent = "";
+            var text = document.createElement("div");
+            text.textContent = message;
+            var details = document.createElement("small");
+            details.textContent = navigator.userAgent;
+            box.appendChild(text);
+            box.appendChild(details);
+        }
+        window.trivoitShowError = show;
+        // Appelée par l'appli (Main.kt) à sa première composition.
+        window.trivoitStarted = function () {
+            started = true;
+            var box = document.getElementById("chargement");
+            if (box) box.remove();
+        };
+        window.addEventListener("error", function (event) {
+            show("Trivoit' n'a pas pu démarrer : " + (event.message || (event.error && event.error.message) || "erreur inconnue"));
+        });
+        window.addEventListener("unhandledrejection", function (event) {
+            var reason = event.reason;
+            show("Trivoit' n'a pas pu démarrer : " + ((reason && (reason.message || reason.toString())) || "erreur inconnue"));
+        });
+        setTimeout(function () {
+            // Un message déjà affiché (navigateur trop ancien, erreur) reste.
+            if (document.querySelector("#chargement.erreur")) return;
+            show("Trivoit' ne démarre pas. Fermez l'appli (ou l'onglet) complètement et rouvrez-la ; si cela recommence, envoyez une capture de cet écran.");
+        }, 30000);
+    })();
+
     // Kotlin/Wasm demande un navigateur récent (WasmGC) : sinon, un message clair plutôt qu'une page vide.
     (function () {
         var ok = false;
@@ -91,8 +145,8 @@
             ok = false;
         }
         if (!ok) {
-            document.getElementById("chargement").textContent =
-                "Ce navigateur est trop ancien pour Trivoit'. Mettez-le à jour (sur iPhone : iOS 18.2 ou plus récent).";
+            window.trivoitShowError(
+                "Ce navigateur est trop ancien pour Trivoit'. Mettez-le à jour (sur iPhone : iOS 18.2 ou plus récent).");
             return;
         }
         // L'appli dessine avec WebGL. Le navigateur peut le refuser (accélération coupée, ou bloqué pour ce
@@ -105,15 +159,14 @@
             webgl = null;
         }
         if (!webgl) {
-            document.getElementById("chargement").textContent =
-                "Affichage impossible : le navigateur bloque le dessin graphique (WebGL). Fermez complètement le navigateur, rouvrez-le, puis revenez sur cette page.";
+            window.trivoitShowError(
+                "Affichage impossible : le navigateur bloque le dessin graphique (WebGL). Fermez complètement le navigateur, rouvrez-le, puis revenez sur cette page.");
             return;
         }
         var script = document.createElement("script");
         script.src = "trivoit.js";
-        script.onload = function () {
-            var loading = document.getElementById("chargement");
-            if (loading) loading.remove();
+        script.onerror = function () {
+            window.trivoitShowError("Trivoit' n'a pas pu se charger. Vérifiez la connexion, puis rouvrez l'appli.");
         };
         document.body.appendChild(script);
     })();
