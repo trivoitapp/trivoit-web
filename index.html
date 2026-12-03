@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Trivoit'</title>
+    <meta name="description" content="Organisez le covoiturage d'un week-end, d'un mariage ou d'une sortie entre amis.">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <meta name="theme-color" content="#FAF7F2" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#121815" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Trivoit'">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #FAF7F2;
+            color: #1C1B1A;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        @media (prefers-color-scheme: dark) {
+            html, body { background: #121815; color: #E6E2DC; }
+        }
+        /* L'appli, hors des zones de l'iPhone réservées à l'encoche et à la barre d'accueil. */
+        #app {
+            position: fixed;
+            top: env(safe-area-inset-top);
+            right: env(safe-area-inset-right);
+            bottom: env(safe-area-inset-bottom);
+            left: env(safe-area-inset-left);
+        }
+        #chargement {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 24px;
+            font-size: 18px;
+        }
+        #nouvelle-version {
+            position: fixed;
+            left: 50%;
+            bottom: calc(16px + env(safe-area-inset-bottom));
+            transform: translateX(-50%);
+            max-width: calc(100% - 32px);
+            box-sizing: border-box;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            padding: 12px 16px;
+            border-radius: 12px;
+            background: #323232;
+            color: #FFFFFF;
+            font-size: 15px;
+            z-index: 2147483647;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, .3);
+        }
+        #nouvelle-version button {
+            border: 0;
+            background: none;
+            color: #8FD3B4;
+            font: inherit;
+            font-weight: 700;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+<div id="chargement">Chargement…</div>
+<div id="app"></div>
+<script src="config.js"></script>
+<script>
+    // Kotlin/Wasm demande un navigateur récent (WasmGC) : sinon, un message clair plutôt qu'une page vide.
+    (function () {
+        var ok = false;
+        try {
+            // Le plus petit module qui utilise un type de WasmGC (struct).
+            ok = typeof WebAssembly === "object" && WebAssembly.validate(new Uint8Array([
+                0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 95, 1, 127, 0
+            ]));
+        } catch (e) {
+            ok = false;
+        }
+        if (!ok) {
+            document.getElementById("chargement").textContent =
+                "Ce navigateur est trop ancien pour Trivoit'. Mettez-le à jour (sur iPhone : iOS 18.2 ou plus récent).";
+            return;
+        }
+        // L'appli dessine avec WebGL. Le navigateur peut le refuser (accélération coupée, ou bloqué pour ce
+        // site après un plantage de la carte graphique) : un message plutôt qu'un écran noir.
+        var webgl = null;
+        try {
+            var canvas = document.createElement("canvas");
+            webgl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+        } catch (e) {
+            webgl = null;
+        }
+        if (!webgl) {
+            document.getElementById("chargement").textContent =
+                "Affichage impossible : le navigateur bloque le dessin graphique (WebGL). Fermez complètement le navigateur, rouvrez-le, puis revenez sur cette page.";
+            return;
+        }
+        var script = document.createElement("script");
+        script.src = "trivoit.js";
+        script.onload = function () {
+            var loading = document.getElementById("chargement");
+            if (loading) loading.remove();
+        };
+        document.body.appendChild(script);
+    })();
+
+    // Installable et utilisable sans réseau : le service worker garde les fichiers du site (pas les données).
+    // Une nouvelle version publiée s'installe en arrière-plan ; un message propose de recharger.
+    (function () {
+        if (!("serviceWorker" in navigator)) return;
+        function offerReload(worker) {
+            if (document.getElementById("nouvelle-version")) return;
+            var box = document.createElement("div");
+            box.id = "nouvelle-version";
+            box.setAttribute("role", "status");
+            var text = document.createElement("span");
+            text.textContent = "Nouvelle version disponible";
+            var button = document.createElement("button");
+            button.textContent = "Recharger";
+            button.onclick = function () { worker.postMessage("skipWaiting"); };
+            box.appendChild(text);
+            box.appendChild(button);
+            document.body.appendChild(box);
+        }
+        window.addEventListener("load", function () {
+            navigator.serviceWorker.register("sw.js").then(function (registration) {
+                if (registration.waiting && navigator.serviceWorker.controller) offerReload(registration.waiting);
+                registration.addEventListener("updatefound", function () {
+                    var worker = registration.installing;
+                    if (!worker) return;
+                    worker.addEventListener("statechange", function () {
+                        if (worker.state === "installed" && navigator.serviceWorker.controller) offerReload(worker);
+                    });
+                });
+            }).catch(function () {
+                // Pas de service worker (version de développement, navigation privée) : le site marche quand même.
+            });
+            // À la première visite, le service worker prend la main sans qu'il y ait rien à recharger.
+            var hadController = !!navigator.serviceWorker.controller;
+            var reloading = false;
+            navigator.serviceWorker.addEventListener("controllerchange", function () {
+                if (!hadController || reloading) return;
+                reloading = true;
+                window.location.reload();
+            });
+        });
+    })();
+</script>
+</body>
+</html>
