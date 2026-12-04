@@ -141,16 +141,60 @@
         // Recadre seulement quand les lieux changent (pas quand on choisit une voiture).
         if (handle.data.fitKey !== handle.fitKey) {
             handle.fitKey = handle.data.fitKey;
-            var points = handle.data.fit;
-            if (points.length === 1) {
-                handle.map.setCenter({ lat: points[0][0], lng: points[0][1] });
-                handle.map.setZoom(11);
-            } else if (points.length > 1) {
-                var bounds = new google.maps.LatLngBounds();
-                points.forEach(function (point) { bounds.extend({ lat: point[0], lng: point[1] }); });
-                handle.map.fitBounds(bounds, 48);
-            }
+            handle.userMoved = false;
+            fit(handle);
         }
+    }
+
+    // Cadre les lieux. La marge suit la taille de la carte : 48 px de chaque côté sur une carte de 100 px de
+    // haut (panneau remonté) ne laisseraient aucune place, et Google montrerait le monde entier. En haut, un
+    // peu plus, pour la tête des pings. Trop petite, la carte attend de grandir (voir watchSize).
+    function fit(handle) {
+        if (!handle.map || !handle.data) return;
+        var points = handle.data.fit;
+        var width = handle.element.clientWidth;
+        var height = handle.element.clientHeight;
+        if (!points.length || width < 80 || height < 80) return;
+        handle.fitting = true;
+        if (points.length === 1) {
+            handle.map.setCenter({ lat: points[0][0], lng: points[0][1] });
+            handle.map.setZoom(11);
+        } else {
+            var bounds = new google.maps.LatLngBounds();
+            points.forEach(function (point) { bounds.extend({ lat: point[0], lng: point[1] }); });
+            var margin = Math.round(Math.min(48, width / 6, height / 6));
+            handle.map.fitBounds(bounds, { top: Math.round(Math.min(margin + 32, height / 3)), right: margin, bottom: margin, left: margin });
+        }
+    }
+
+    // La carte grandit ou rétrécit avec le panneau : elle se recadre, tant qu'on ne l'a pas déplacée soi-même.
+    function watchSize(handle) {
+        if (typeof ResizeObserver !== "function") return;
+        var pending = false;
+        handle.resize = new ResizeObserver(function () {
+            if (pending) return;
+            pending = true;
+            requestAnimationFrame(function () {
+                pending = false;
+                if (!handle.userMoved && !handle.failed) fit(handle);
+            });
+        });
+        handle.resize.observe(handle.element);
+    }
+
+    // Un déplacement ou un zoom fait à la main arrête le recadrage automatique, jusqu'au prochain changement
+    // de lieux. Ceux de fit() ne comptent pas (handle.fitting, jusqu'à ce que la carte soit posée).
+    function watchUser(map) {
+        map.addListener("dragstart", function () {
+            if (map.__trivoit) map.__trivoit.userMoved = true;
+        });
+        map.addListener("zoom_changed", function () {
+            var handle = map.__trivoit;
+            if (handle && !handle.fitting) handle.userMoved = true;
+        });
+        map.addListener("idle", function () {
+            if (map.__trivoit) map.__trivoit.fitting = false;
+        });
     }
 
     window.TrivoitCarte = {
@@ -159,7 +203,7 @@
             element.style.cssText = "position:relative;width:100%;height:100%;";
             var handle = {
                 element: element, errorText: errorText, onCarClick: onCarClick,
-                map: null, info: null, mapElement: null, data: null, json: null, fitKey: null, markers: [], failed: false, errorBox: null
+                map: null, info: null, mapElement: null, data: null, userMoved: false, fitting: false, resize: null, json: null, fitKey: null, markers: [], failed: false, errorBox: null
             };
             element.__trivoit = handle;
             maps.push(handle);
@@ -172,6 +216,7 @@
                     handle.mapElement = reused.element;
                     element.appendChild(reused.element);
                     // La France entière en attendant les pings, comme une carte neuve.
+                    handle.fitting = true;
                     handle.map.setCenter({ lat: 46.6, lng: 2.4 });
                     handle.map.setZoom(5);
                 } else {
@@ -189,7 +234,10 @@
                         gestureHandling: "greedy"
                     });
                     handle.info = new google.maps.InfoWindow();
+                    watchUser(handle.map);
                 }
+                handle.map.__trivoit = handle;
+                watchSize(handle);
                 draw(handle);
             }, function () {
                 showError(handle);
@@ -218,6 +266,8 @@
             if (!handle) return;
             handle.markers.forEach(function (marker) { marker.map = null; });
             handle.markers = [];
+            if (handle.resize) handle.resize.disconnect();
+            if (handle.map && handle.map.__trivoit === handle) handle.map.__trivoit = null;
             maps.splice(maps.indexOf(handle), 1);
             element.__trivoit = null;
             // La carte est mise de côté pour l'évènement suivant (sauf si Google a refusé la clé).
