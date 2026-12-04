@@ -89,7 +89,112 @@
 <body>
 <div id="chargement">Chargement…</div>
 <div id="app"></div>
+<script>
+    // Diagnostic (adresse terminée par ?diag) : un journal à l'écran de tout ce qui se passe au démarrage, même
+    // après, pour comprendre un écran blanc sur un téléphone qu'on n'a pas sous la main. Une capture suffit.
+    (function () {
+        if (!/[?&]diag\b/.test(location.search)) return;
+        var begin = Date.now();
+        var panel = document.createElement("pre");
+        panel.style.cssText = "position:fixed;left:0;right:0;bottom:0;max-height:50%;overflow:auto;margin:0;padding:8px;" +
+            "padding-bottom:calc(8px + env(safe-area-inset-bottom));z-index:2147483647;background:rgba(0,0,0,.85);color:#fff;" +
+            "font:11px/1.35 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;";
+        document.body.appendChild(panel);
+        function log(message) {
+            panel.textContent += ((Date.now() - begin) / 1000).toFixed(1) + " s  " + message + "\n";
+        }
+        window.trivoitDiag = log;
+        function text(value) {
+            try {
+                return value && value.stack ? String(value.stack).split("\n").slice(0, 4).join(" | ") : String(value);
+            } catch (e) {
+                return "?";
+            }
+        }
+        log(navigator.userAgent);
+        log("écran " + screen.width + "×" + screen.height + " ×" + devicePixelRatio + ", fenêtre " + innerWidth + "×" + innerHeight +
+            (navigator.standalone ? ", appli installée" : ""));
+        try {
+            var canvas = document.createElement("canvas");
+            var gl = canvas.getContext("webgl2");
+            var version = "WebGL 2";
+            if (!gl) {
+                gl = canvas.getContext("webgl");
+                version = "WebGL 1";
+            }
+            if (gl) {
+                var info = gl.getExtension("WEBGL_debug_renderer_info");
+                log(version + " : " + (info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) +
+                    ", textures max " + gl.getParameter(gl.MAX_TEXTURE_SIZE) + ", rendu max " + gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+            } else {
+                log("pas de WebGL");
+            }
+        } catch (e) {
+            log("WebGL : " + text(e));
+        }
+        if ("serviceWorker" in navigator) {
+            log("service worker : " + (navigator.serviceWorker.controller ? "actif" : "aucun"));
+            if (window.caches) caches.keys().then(function (keys) { log("caches : " + (keys.join(", ") || "aucun")); });
+        }
+        window.addEventListener("error", function (event) {
+            log("ERREUR : " + (event.message || text(event.error)) + (event.filename ? " (" + event.filename.split("/").pop() + ":" + event.lineno + ")" : ""));
+        });
+        window.addEventListener("unhandledrejection", function (event) { log("ERREUR (promesse) : " + text(event.reason)); });
+        ["error", "warn"].forEach(function (level) {
+            var original = console[level];
+            console[level] = function () {
+                log("console." + level + " : " + Array.prototype.map.call(arguments, text).join(" "));
+                return original.apply(console, arguments);
+            };
+        });
+        var originalFetch = window.fetch;
+        window.fetch = function (input) {
+            var url = (typeof input === "string" ? input : (input && input.url) || String(input)).split("?")[0];
+            var name = url.split("/").pop() || url;
+            log("demande " + name);
+            return originalFetch.apply(this, arguments).then(function (response) {
+                log("réponse " + name + " : " + response.status + " " + (response.headers.get("content-type") || ""));
+                return response;
+            }, function (error) {
+                log("échec " + name + " : " + text(error));
+                throw error;
+            });
+        };
+        if (window.WebAssembly && WebAssembly.instantiateStreaming) {
+            var original = WebAssembly.instantiateStreaming;
+            WebAssembly.instantiateStreaming = function () {
+                return original.apply(WebAssembly, arguments).then(function (result) {
+                    log("module WebAssembly prêt");
+                    return result;
+                }, function (error) {
+                    log("module WebAssembly refusé : " + text(error));
+                    throw error;
+                });
+            };
+        }
+        // La zone de dessin de l'appli : sa taille, et si le navigateur la perd (manque de mémoire graphique).
+        var watched = null;
+        var checks = 0;
+        var timer = setInterval(function () {
+            var app = document.getElementById("app");
+            var root = app && (app.shadowRoot || app);
+            var canvas = root && root.querySelector("canvas");
+            if (canvas && canvas !== watched) {
+                watched = canvas;
+                log("zone de dessin " + canvas.width + "×" + canvas.height + " (affichée " + canvas.clientWidth + "×" + canvas.clientHeight + ")");
+                canvas.addEventListener("webglcontextlost", function () { log("ERREUR : dessin perdu (webglcontextlost)"); });
+                canvas.addEventListener("webglcontextrestored", function () { log("dessin retrouvé"); });
+            }
+            if (++checks === 5 || checks === 20) {
+                log(watched ? "zone de dessin " + watched.width + "×" + watched.height + ", " + document.visibilityState : "pas encore de zone de dessin");
+            }
+            if (checks >= 60) clearInterval(timer);
+        }, 1000);
+        document.addEventListener("visibilitychange", function () { log("page " + document.visibilityState); });
+    })();
+</script>
 <script src="config.js"></script>
+<script src="carte.js"></script>
 <script>
     // Tant que l'appli n'a pas démarré, une erreur s'affiche à l'écran (avec le modèle et la version du
     // téléphone) plutôt qu'une page vide : une capture d'écran suffit pour comprendre ce qui bloque.
@@ -116,6 +221,7 @@
         // Appelée par l'appli (Main.kt) à sa première composition.
         window.trivoitStarted = function () {
             started = true;
+            if (window.trivoitDiag) window.trivoitDiag("appli démarrée (première composition)");
             var box = document.getElementById("chargement");
             if (box) box.remove();
         };
@@ -250,6 +356,9 @@
         }
         var script = document.createElement("script");
         script.src = "trivoit.js";
+        script.onload = function () {
+            if (window.trivoitDiag) window.trivoitDiag("trivoit.js chargé");
+        };
         script.onerror = function () {
             window.trivoitShowError("Trivoit' n'a pas pu se charger. Vérifiez la connexion, puis rouvrez l'appli.");
         };
