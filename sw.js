@@ -4,10 +4,9 @@
 // Seuls les fichiers du site sont mis en cache. Jamais Supabase (données, connexion temps réel), Nominatim
 // ni les cartes : tout ce qui vient d'une autre adresse passe directement par le réseau.
 
-const CACHE = "trivoit-11de2e38818400e5";
+const CACHE = "trivoit-fd7cc5cec8b3a261";
 const FILES = [
     "./",
-    "4ce7b8f9f45070afaf15.wasm",
     "bccfa839aa4b38489c76.wasm",
     "carte.js",
     "composeResources/fr.paulcasal.trivoit.resources/drawable/trivoit_logo.png",
@@ -17,6 +16,7 @@ const FILES = [
     "composeResources/fr.paulcasal.trivoit.resources/font/nunito_semibold.ttf",
     "composeResources/fr.paulcasal.trivoit.resources/values/strings.commonMain.cvr",
     "config.js",
+    "da483efa51c31876670e.wasm",
     "icons/apple-touch-icon.png",
     "icons/favicon-32.png",
     "icons/icon-192.png",
